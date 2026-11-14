@@ -9,6 +9,13 @@ android {
         version = release(37)
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+
     defaultConfig {
         applicationId = "com.example.chessoid"
         minSdk = 24
