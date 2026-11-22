@@ -15,7 +15,7 @@
         android:id="@+id/tvDifficultyLabel"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Bot Difficulty: 1200 Elo"
+        android:text="Bot Rank: 10 / 20"
         android:textColor="#FFFFFF"
         android:textSize="20sp"
         android:textStyle="bold"
@@ -24,15 +24,19 @@
         app:layout_constraintEnd_toEndOf="parent"
         android:layout_marginTop="64dp"/>
 
-    <!-- Seek Bar (Range 0 to 25, which we will map to 500-3000 Elo) -->
+    <!-- Seek Bar (Range 1 to 20, mapped directly to Stockfish Skill Level) -->
     <SeekBar
         android:id="@+id/seekDifficulty"
-        android:layout_width="match_parent"
+        android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:max="25"
-        android:progress="7"
+        android:min="1"
+        android:max="20"
+        android:progress="10"
         android:layout_marginTop="16dp"
-        app:layout_constraintTop_toBottomOf="@id/tvDifficultyLabel" />
+        app:layout_constraintTop_toBottomOf="@id/tvDifficultyLabel"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent" />
+
 
     <!-- Color Label -->
     <TextView

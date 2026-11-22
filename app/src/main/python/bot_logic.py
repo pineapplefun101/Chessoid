@@ -14,8 +14,14 @@ def init_engine(binary_path, elo):
     # Boot up the Stockfish binary
     engine = chess.engine.SimpleEngine.popen_uci(binary_path)
 
-    # Force Stockfish to respect the human-level Elo rating
-    engine.configure({"UCI_LimitStrength": True, "UCI_Elo": elo})
+
+def configure_bot(engine, skill_level: int):
+    # Clamp strictly between 1 and 20 (Stockfish accepts 0-20)
+    clamped_level = max(1, min(20, int(skill_level)))
+    engine.configure({
+        "UCI_LimitStrength": False,
+        "Skill Level": clamped_level
+    })
 
 def get_legal_moves(square_name):
     square_index = chess.parse_square(square_name)
@@ -53,3 +59,30 @@ def close_engine():
     if engine:
         engine.quit()
         engine = None
+
+def get_game_status():
+    outcome = board.outcome()
+    if outcome is None:
+        return "ONGOING"
+    if outcome.winner is True:      # chess.WHITE
+        return "WHITE_WINS"
+    elif outcome.winner is False:   # chess.BLACK
+        return "BLACK_WINS"
+    else:
+        return "DRAW"
+
+def undo_move(player_color):
+    min_moves = 3 if player_color == "black" else 2
+    if len(board.move_stack) >= min_moves:
+        board.pop()  # Undo bot's reply
+        board.pop()  # Undo player's move
+        return board.fen()
+    return ""
+
+def get_move_history():
+    temp_board = chess.Board()
+    san_moves = []
+    for move in board.move_stack:
+        san_moves.append(temp_board.san(move))
+        temp_board.push(move)
+    return san_moves

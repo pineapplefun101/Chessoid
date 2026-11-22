@@ -1,21 +1,19 @@
 package com.example.chessoid
 
+import android.content.Intent
 import android.os.Bundle
+import android.widget.Button
+import android.widget.RadioGroup
+import android.widget.SeekBar
+import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
-import android.widget.TextView
-import android.widget.SeekBar
-import android.widget.RadioGroup
-import android.widget.RadioButton
-import android.widget.Button
-import android.content.Intent
-
 
 class BotSettingsActivity : AppCompatActivity() {
 
-    private var selectedElo = 1200
+    private var selectedRank = 10
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -32,11 +30,11 @@ class BotSettingsActivity : AppCompatActivity() {
         val radioGroupColor = findViewById<RadioGroup>(R.id.radioGroupColor)
         val btnStartMatch = findViewById<Button>(R.id.btnStartMatch)
 
-        // 1. Dynamic SeekBar Logic (Maps 0-25 directly to 500-3000 Elo)
+        // 1. Dynamic SeekBar Logic (Maps directly to 1-20 Skill Level)
         seekDifficulty.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                selectedElo = 500 + (progress * 100)
-                tvDifficultyLabel.text = "Bot Difficulty: $selectedElo Elo"
+                selectedRank = progress.coerceIn(1, 20)
+                tvDifficultyLabel.text = "Bot Rank: $selectedRank / 20"
             }
 
             override fun onStartTrackingTouch(seekBar: SeekBar?) {}
@@ -45,8 +43,6 @@ class BotSettingsActivity : AppCompatActivity() {
 
         // 2. Start Match Logic
         btnStartMatch.setOnClickListener {
-
-            // Find out which color they checked
             val selectedColorId = radioGroupColor.checkedRadioButtonId
             val playerColor = when (selectedColorId) {
                 R.id.radioBlack -> "black"
@@ -54,10 +50,9 @@ class BotSettingsActivity : AppCompatActivity() {
                 else -> "white"
             }
 
-            // Pack the choices into an Intent and send them to the Match screen
             val intent = Intent(this, BotMatchActivity::class.java)
             intent.putExtra("PLAYER_COLOR", playerColor)
-            intent.putExtra("BOT_ELO", selectedElo)
+            intent.putExtra("SKILL_LEVEL", selectedRank)
             startActivity(intent)
         }
     }

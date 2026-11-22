@@ -74,6 +74,49 @@ def load_random_puzzle(db_path):
         return fen
     return ""
 
+def load_puzzle_by_elo(db_path, target_elo, tolerance=50):
+    global current_solution
+    conn = sqlite3.connect(db_path)
+    cursor = conn.cursor()
+
+    cursor.execute("SELECT MAX(rowid) FROM puzzles")
+    max_id = cursor.fetchone()[0]
+    rand_id = random.randint(1, max_id)
+
+    row = None
+    # Try target +-50 first; widen to +-200 if the Elo band is sparse
+    for tol in (tolerance, 200):
+        min_elo = target_elo - tol
+        max_elo = target_elo + tol
+
+        # Scan forward from a random rowid (avoids slow full-table ORDER BY RANDOM())
+        cursor.execute(
+            "SELECT FEN, Moves, Rating FROM puzzles WHERE rowid >= ? AND Rating BETWEEN ? AND ? LIMIT 1",
+            (rand_id, min_elo, max_elo)
+        )
+        row = cursor.fetchone()
+
+        # Wrap around to the start of the table if nothing matched past rand_id
+        if row is None:
+            cursor.execute(
+                "SELECT FEN, Moves, Rating FROM puzzles WHERE rowid < ? AND Rating BETWEEN ? AND ? LIMIT 1",
+                (rand_id, min_elo, max_elo)
+            )
+            row = cursor.fetchone()
+
+        if row is not None:
+            break
+
+    conn.close()
+
+    if row:
+        fen, moves_str, rating = row
+        board.set_fen(fen)
+        current_solution = moves_str.split(' ')
+        return f"{fen}|{rating}"
+
+    return ""
+
 def check_puzzle_move(move_uci):
     global current_solution
 

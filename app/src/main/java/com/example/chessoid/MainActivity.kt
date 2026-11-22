@@ -16,6 +16,7 @@ class MainActivity : AppCompatActivity() {
         // 1. Find the Puzzles button by its ID
         val btnPuzzles = findViewById<ImageButton>(R.id.btnPuzzles)
         val btnBotMatch = findViewById<ImageButton>(R.id.btnBotMatch)
+        val btnHistory = findViewById<ImageButton>(R.id.btnHistory)
 
         // 2. Set what happens when the button is clicked
         btnPuzzles.setOnClickListener {
@@ -28,6 +29,11 @@ class MainActivity : AppCompatActivity() {
             val intent = Intent(this, BotSettingsActivity::class.java)
             startActivity(intent)
 
+        }
+
+        btnHistory.setOnClickListener  {
+            val intent = Intent(this, BotSettingsActivity::class.java)
+            startActivity(intent)
         }
     }
 }
