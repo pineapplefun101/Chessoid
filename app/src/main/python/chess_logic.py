@@ -156,3 +156,42 @@ def pop_hint_move():
         return f"LAST:{move_uci}"
     else:
         return f"MOVE:{move_uci}"
+
+def get_puzzle_move_history(starting_fen):
+    """Returns SAN moves played so far in the current puzzle."""
+    temp_board = chess.Board(starting_fen)
+    san_moves = []
+    for move in board.move_stack:
+        san_moves.append(temp_board.san(move))
+        temp_board.push(move)
+    return san_moves
+
+def get_replay_fens(starting_fen, move_history_str):
+    """Rebuilds every board state (FEN) from move 0 to the ending position."""
+    temp_board = chess.Board(starting_fen) if starting_fen else chess.Board()
+    fens = [temp_board.fen()]
+
+    if move_history_str and move_history_str.strip():
+        for san in move_history_str.strip().split(" "):
+            if not san:
+                continue
+            try:
+                temp_board.push_san(san)
+                fens.append(temp_board.fen())
+            except ValueError:
+                break
+
+    return fens
+
+def apply_uci_move(fen, uci_move):
+    """Applies a UCI move (e.g., 'd2d4') to a FEN and returns the updated FEN."""
+    temp_board = chess.Board(fen) if fen else chess.Board()
+    try:
+        move = chess.Move.from_uci(uci_move)
+        if move in temp_board.legal_moves:
+            temp_board.push(move)
+            return temp_board.fen()
+    except ValueError:
+        pass
+    return ""
+

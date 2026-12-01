@@ -7,6 +7,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import android.widget.ImageButton
 import android.content.Intent
+import android.media.Image
 
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -17,6 +18,7 @@ class MainActivity : AppCompatActivity() {
         val btnPuzzles = findViewById<ImageButton>(R.id.btnPuzzles)
         val btnBotMatch = findViewById<ImageButton>(R.id.btnBotMatch)
         val btnHistory = findViewById<ImageButton>(R.id.btnHistory)
+        val btnCoaching = findViewById<ImageButton>(R.id.btnCoaching)
 
         // 2. Set what happens when the button is clicked
         btnPuzzles.setOnClickListener {
@@ -32,8 +34,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnHistory.setOnClickListener  {
-            val intent = Intent(this, BotSettingsActivity::class.java)
+            val intent = Intent(this, HistoryActivity::class.java)
             startActivity(intent)
+        }
+
+        btnCoaching.setOnClickListener {
+            startActivity(Intent(this, CoachActivity::class.java))
         }
     }
 }

@@ -45,6 +45,8 @@ class BotMatchActivity : AppCompatActivity() {
         val btnResign = findViewById<LinearLayout>(R.id.btnResign)
         val moveHistoryScroll = findViewById<ScrollView>(R.id.moveHistoryScroll)
         val moveHistoryContainer = findViewById<LinearLayout>(R.id.moveHistoryContainer)
+        val historyDb = HistoryDbHelper(this)
+        val matchStartTime = System.currentTimeMillis()
 
         // Rematch restarts this activity with the exact same Intent extras (color & rank)
         btnRematch.setOnClickListener {
@@ -90,6 +92,12 @@ class BotMatchActivity : AppCompatActivity() {
             var currentLegalMoves = listOf<String>()
             var isBotThinking = false
             var isGameOver = false
+
+            fun getSerializedMoves(): String {
+                return botLogic.callAttr("get_move_history")
+                    .asList()
+                    .joinToString(" ") { it.toString() }
+            }
 
             fun updateMoveHistory() {
                 val moves = botLogic.callAttr("get_move_history").asList().map { it.toString() }
@@ -184,20 +192,38 @@ class BotMatchActivity : AppCompatActivity() {
                 if (status == "ONGOING") return false
 
                 isGameOver = true
+                val durationMs = System.currentTimeMillis() - matchStartTime
+                val matchResult: String
+
                 when (status) {
                     "WHITE_WINS" -> {
+                        val playerWon = (playerColor == "white")
+                        matchResult = if (playerWon) "WIN" else "LOSS"
                         tvGameOverTitle.text = "Checkmate!"
-                        tvGameOverSubtitle.text = if (playerColor == "white") "You Win!" else "You Lose"
+                        tvGameOverSubtitle.text = if (playerWon) "You Win!" else "You Lose"
                     }
                     "BLACK_WINS" -> {
+                        val playerWon = (playerColor == "black")
+                        matchResult = if (playerWon) "WIN" else "LOSS"
                         tvGameOverTitle.text = "Checkmate!"
-                        tvGameOverSubtitle.text = if (playerColor == "black") "You Win!" else "You Lose"
+                        tvGameOverSubtitle.text = if (playerWon) "You Win!" else "You Lose"
                     }
-                    "DRAW" -> {
+                    else -> {
+                        matchResult = "DRAW"
                         tvGameOverTitle.text = "Draw"
                         tvGameOverSubtitle.text = "Stalemate or Insufficient Material"
                     }
                 }
+
+                historyDb.insertMatch(
+                    gameType = "BOT",
+                    result = matchResult,
+                    difficulty = skillLevel,
+                    playerColor = playerColor,
+                    durationMs = durationMs,
+                    moveHistory = getSerializedMoves()
+                )
+
                 gameOverBanner.visibility = View.VISIBLE
                 return true
             }
@@ -235,6 +261,16 @@ class BotMatchActivity : AppCompatActivity() {
                 if (isGameOver) return@setOnClickListener
 
                 isGameOver = true
+                val durationMs = System.currentTimeMillis() - matchStartTime
+                historyDb.insertMatch(
+                    gameType = "BOT",
+                    result = "LOSS",
+                    difficulty = skillLevel,
+                    playerColor = playerColor,
+                    durationMs = durationMs,
+                    moveHistory = getSerializedMoves()
+                )
+
                 for (i in 0..63) {
                     boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
                 }

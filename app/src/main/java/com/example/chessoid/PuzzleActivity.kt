@@ -48,6 +48,7 @@ class PuzzleActivity : AppCompatActivity() {
         val tvPuzzleStatus = findViewById<TextView>(R.id.tvPuzzleStatus)
         val btnHint = findViewById<LinearLayout>(R.id.btnShowSolution)
         val btnSkip = findViewById<LinearLayout>(R.id.btnNextPuzzle)
+        val historyDb = HistoryDbHelper(this)
 
         boardGrid.post {
             val squareSize = boardGrid.width / 8
@@ -60,6 +61,8 @@ class PuzzleActivity : AppCompatActivity() {
             var selectedIndex = -1
             var selectedSquareName = ""
             var currentLegalMoves = listOf<String>()
+            var currentPuzzleRating = 1000
+            var puzzleStartTime = System.currentTimeMillis()
 
             fun clearHighlights() {
                 for (i in 0..63) {
@@ -79,6 +82,9 @@ class PuzzleActivity : AppCompatActivity() {
                 val parts = rawResult.split("|")
                 val fenString = parts[0]
                 val puzzleRating = parts[1]
+
+                currentPuzzleRating = puzzleRating.toIntOrNull() ?: targetElo
+                puzzleStartTime = System.currentTimeMillis()
 
                 tvPuzzleElo.text = "Elo: $puzzleRating"
 
@@ -158,6 +164,15 @@ class PuzzleActivity : AppCompatActivity() {
                             currentStreak = 0
                             targetElo = 1000
                             streakText.text = "Streak: $currentStreak"
+
+                            historyDb.insertMatch(
+                                gameType = "PUZZLE",
+                                result = "LOSS",
+                                difficulty = currentPuzzleRating,
+                                playerColor = if (isFlipped) "black" else "white",
+                                durationMs = System.currentTimeMillis() - puzzleStartTime
+                            )
+
                             boardGrid.postDelayed({ loadNewPuzzle() }, 600)
                         } else {
                             movePieceOnUi(moveUci, boardGrid, isFlipped)
@@ -175,6 +190,15 @@ class PuzzleActivity : AppCompatActivity() {
                                 currentStreak++
                                 targetElo = (targetElo + eloStep).coerceAtMost(2800)
                                 streakText.text = "Streak: $currentStreak"
+
+                                historyDb.insertMatch(
+                                    gameType = "PUZZLE",
+                                    result = "WIN",
+                                    difficulty = currentPuzzleRating,
+                                    playerColor = if (isFlipped) "black" else "white",
+                                    durationMs = System.currentTimeMillis() - puzzleStartTime
+                                )
+
                                 boardGrid.postDelayed({ loadNewPuzzle() }, 1000)
                             }
                         }
