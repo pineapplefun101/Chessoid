@@ -1,9 +1,21 @@
 package com.example.chessoid
 
+import android.content.Intent
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -11,18 +23,13 @@ import androidx.core.view.WindowInsetsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlin.random.Random
-import android.content.Intent
-import android.view.View
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import android.text.Spannable
-import android.text.SpannableStringBuilder
-import android.text.style.ForegroundColorSpan
-import android.view.Gravity
-import android.widget.ScrollView
 
 class BotMatchActivity : AppCompatActivity() {
+
+
+    private var soundManager: SoundManager? = null
+    private lateinit var sessionManager: SessionManager
+    private var saveStateCallback: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,6 +40,7 @@ class BotMatchActivity : AppCompatActivity() {
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
+        soundManager = SoundManager(this)
 
         val boardGrid = findViewById<GridLayout>(R.id.chessBoardGrid)
 
@@ -50,6 +58,8 @@ class BotMatchActivity : AppCompatActivity() {
 
         // Rematch restarts this activity with the exact same Intent extras (color & rank)
         btnRematch.setOnClickListener {
+            sessionManager.clearBotMatch()
+            intent.removeExtra("RESUME_MATCH")
             recreate()
         }
 
@@ -69,29 +79,50 @@ class BotMatchActivity : AppCompatActivity() {
         val py = Python.getInstance()
         val botLogic = py.getModule("bot_logic")
 
-        // 1. Unpack settings and resolve "random"
-        val rawColor = intent.getStringExtra("PLAYER_COLOR") ?: "white"
-        val playerColor = if (rawColor == "random") {
-            if (Random.nextBoolean()) "white" else "black"
-        } else {
-            rawColor
+        sessionManager = SessionManager(this)
+        val isResuming = intent.getBooleanExtra("RESUME_MATCH", false)
+        val savedMatch = if (isResuming) sessionManager.loadBotMatch() else null
+
+        // 1. Unpack settings (or load from saved session)
+        val playerColor = savedMatch?.playerColor ?: run {
+            val rawColor = intent.getStringExtra("PLAYER_COLOR") ?: "white"
+            if (rawColor == "random") {
+                if (Random.nextBoolean()) "white" else "black"
+            } else {
+                rawColor
+            }
         }
         val isFlipped = (playerColor == "black")
-        val skillLevel = intent.getIntExtra("SKILL_LEVEL", 10)
+        val skillLevel = savedMatch?.skillLevel ?: intent.getIntExtra("SKILL_LEVEL", 10)
+        val priorElapsedMs = savedMatch?.elapsedMs ?: 0L
 
-        // 2. Reset the board and boot the engine with Skill Level (1-20)
+        // 2. Restore saved moves or start fresh, then boot the engine
         val enginePath = "${applicationInfo.nativeLibraryDir}/libstockfish.so"
-        botLogic.callAttr("reset_board")
+        if (savedMatch != null) {
+            botLogic.callAttr("restore_from_uci_moves", savedMatch.uciMoves)
+        } else {
+            sessionManager.clearBotMatch()
+            botLogic.callAttr("reset_board")
+        }
         botLogic.callAttr("init_engine", enginePath, skillLevel)
 
         boardGrid.post {
             val squareSize = boardGrid.width / 8
+            val pieceViews = arrayOfNulls<ImageView>(64)
 
             var selectedIndex = -1
             var selectedSquareName = ""
             var currentLegalMoves = listOf<String>()
             var isBotThinking = false
             var isGameOver = false
+
+            saveStateCallback = {
+                if (!isGameOver) {
+                    val uciMoves = botLogic.callAttr("get_uci_history").toString()
+                    val totalElapsed = priorElapsedMs + (System.currentTimeMillis() - matchStartTime)
+                    sessionManager.saveBotMatch(playerColor, skillLevel, uciMoves, totalElapsed)
+                }
+            }
 
             fun getSerializedMoves(): String {
                 return botLogic.callAttr("get_move_history")
@@ -150,7 +181,7 @@ class BotMatchActivity : AppCompatActivity() {
                     val tvWhite = TextView(this@BotMatchActivity).apply {
                         text = colorizeMove(moves[i], whiteMoveColor)
                         textSize = 16f
-                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setTypeface(null, Typeface.BOLD)
                         gravity = Gravity.START
                         layoutParams = LinearLayout.LayoutParams(
                             0,
@@ -166,7 +197,7 @@ class BotMatchActivity : AppCompatActivity() {
                             ""
                         }
                         textSize = 16f
-                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setTypeface(null, Typeface.BOLD)
                         gravity = Gravity.END
                         layoutParams = LinearLayout.LayoutParams(
                             0,
@@ -192,6 +223,7 @@ class BotMatchActivity : AppCompatActivity() {
                 if (status == "ONGOING") return false
 
                 isGameOver = true
+                sessionManager.clearBotMatch()
                 val durationMs = System.currentTimeMillis() - matchStartTime
                 val matchResult: String
 
@@ -233,13 +265,13 @@ class BotMatchActivity : AppCompatActivity() {
                 for (gridIndex in 0..63) {
                     val boardIndex = if (isFlipped) 63 - gridIndex else gridIndex
                     val pieceImageId = boardArray[boardIndex]
-                    val square = boardGrid.getChildAt(gridIndex) as ImageView
+                    val pieceView = pieceViews[gridIndex] ?: continue
 
-                    square.setBackgroundColor(Color.TRANSPARENT)
+                    boardGrid.getChildAt(gridIndex).setBackgroundColor(Color.TRANSPARENT)
                     if (pieceImageId != 0) {
-                        square.setImageResource(pieceImageId)
+                        pieceView.setImageResource(pieceImageId)
                     } else {
-                        square.setImageDrawable(null)
+                        pieceView.setImageDrawable(null)
                     }
                 }
                 selectedIndex = -1
@@ -261,6 +293,7 @@ class BotMatchActivity : AppCompatActivity() {
                 if (isGameOver) return@setOnClickListener
 
                 isGameOver = true
+                sessionManager.clearBotMatch()
                 val durationMs = System.currentTimeMillis() - matchStartTime
                 historyDb.insertMatch(
                     gameType = "BOT",
@@ -279,35 +312,15 @@ class BotMatchActivity : AppCompatActivity() {
                 gameOverBanner.visibility = View.VISIBLE
             }
 
-            val initialBoard = arrayOf(
-                R.drawable.b_rook, R.drawable.b_knight, R.drawable.b_bishop, R.drawable.b_queen, R.drawable.b_king, R.drawable.b_bishop, R.drawable.b_knight, R.drawable.b_rook,
-                R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn, R.drawable.b_pawn,
-                0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0,
-                0, 0, 0, 0, 0, 0, 0, 0,
-                R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn, R.drawable.w_pawn,
-                R.drawable.w_rook, R.drawable.w_knight, R.drawable.w_bishop, R.drawable.w_queen, R.drawable.w_king, R.drawable.w_bishop, R.drawable.w_knight, R.drawable.w_rook
-            )
-
-
-
-            // Reusable helper to ask Stockfish for a move and render it on the (possibly flipped) grid
+            // Ask Stockfish for a move and redraw the entire board from the updated FEN
             fun requestBotMove() {
                 isBotThinking = true
                 boardGrid.postDelayed({
                     val botMoveUci = botLogic.callAttr("get_bot_reply").toString()
 
                     if (botMoveUci != "GAME_OVER" && botMoveUci.length >= 4) {
-                        val botSourceIndex = squareNameToGridIndex(botMoveUci.substring(0, 2), isFlipped)
-                        val botDestIndex = squareNameToGridIndex(botMoveUci.substring(2, 4), isFlipped)
-
-                        val botSourceSquare = boardGrid.getChildAt(botSourceIndex) as ImageView
-                        val botDestSquare = boardGrid.getChildAt(botDestIndex) as ImageView
-
-                        botDestSquare.setImageDrawable(botSourceSquare.drawable)
-                        botSourceSquare.setImageDrawable(null)
-
+                        syncBoardFromFen(botLogic.callAttr("get_fen").toString())
+                        soundManager?.playMove()
                         updateMoveHistory()
                     }
                     checkGameOver()
@@ -315,50 +328,81 @@ class BotMatchActivity : AppCompatActivity() {
                 }, 150)
             }
 
-            // Build the 64 squares (rotated 180 degrees if player is Black)
+            // Build the 64 squares with in-corner coordinates (rotated 180 degrees if player is Black)
             for (gridIndex in 0..63) {
-                val square = ImageView(this)
-                square.tag = gridIndex
-                square.setBackgroundColor(Color.TRANSPARENT)
-                square.setPadding(8, 8, 8, 8)
-                square.scaleType = ImageView.ScaleType.FIT_XY
+                val row = gridIndex / 8
+                val col = gridIndex % 8
+                val isLightSquare = (row + col) % 2 == 0
+                val coordColor = if (isLightSquare) Color.parseColor("#525252") else Color.parseColor("#EAEAEA")
 
-                val boardIndex = if (isFlipped) 63 - gridIndex else gridIndex
-                val pieceImageId = initialBoard[boardIndex]
-                if (pieceImageId != 0) {
-                    square.setImageResource(pieceImageId)
+                val cell = FrameLayout(this).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
+                    layoutParams = GridLayout.LayoutParams().apply {
+                        width = squareSize
+                        height = squareSize
+                    }
                 }
 
-                val params = GridLayout.LayoutParams()
-                params.width = squareSize
-                params.height = squareSize
-                square.layoutParams = params
+                val pieceView = ImageView(this).apply {
+                    setPadding(8, 8, 8, 8)
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                pieceViews[gridIndex] = pieceView
+                cell.addView(pieceView)
 
-                square.setOnClickListener {
+                // Rank label (1-8) in top-left corner of leftmost column
+                if (col == 0) {
+                    val rankText = if (isFlipped) (row + 1).toString() else (8 - row).toString()
+                    val tvRank = TextView(this).apply {
+                        text = rankText
+                        setTextColor(coordColor)
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(5, 2, 0, 0)
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.TOP or Gravity.START
+                        )
+                    }
+                    cell.addView(tvRank)
+                }
+
+                // File label (a-h) in bottom-right corner of bottom row
+                if (row == 7) {
+                    val fileText = if (isFlipped) ('h' - col).toString() else ('a' + col).toString()
+                    val tvFile = TextView(this).apply {
+                        text = fileText
+                        setTextColor(coordColor)
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(0, 0, 5, 2)
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.END
+                        )
+                    }
+                    cell.addView(tvFile)
+                }
+
+                cell.setOnClickListener {
                     if (isBotThinking || isGameOver) return@setOnClickListener
-                    if (isBotThinking) return@setOnClickListener
 
-                    val clickedIndex = square.tag as Int
-                    val clickedSquareName = gridIndexToSquareName(clickedIndex, isFlipped)
+                    val clickedSquareName = gridIndexToSquareName(gridIndex, isFlipped)
 
                     // CASE 1: EXECUTE A MOVE
                     if (selectedIndex != -1 && currentLegalMoves.contains(clickedSquareName)) {
                         val moveUci = selectedSquareName + clickedSquareName
                         botLogic.callAttr("make_move", moveUci)
 
-                        val sourceSquare = boardGrid.getChildAt(selectedIndex) as ImageView
-                        val destSquare = boardGrid.getChildAt(clickedIndex) as ImageView
-                        destSquare.setImageDrawable(sourceSquare.drawable)
-                        sourceSquare.setImageDrawable(null)
-
+                        syncBoardFromFen(botLogic.callAttr("get_fen").toString())
+                        soundManager?.playMove()
                         updateMoveHistory()
-
-                        for (i in 0..63) {
-                            boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
-                        }
-                        selectedIndex = -1
-                        selectedSquareName = ""
-                        currentLegalMoves = emptyList()
 
                         // Ask Stockfish for its reply
                         if (!checkGameOver()) {
@@ -380,9 +424,9 @@ class BotMatchActivity : AppCompatActivity() {
                         }
 
                         if (currentLegalMoves.isNotEmpty()) {
-                            selectedIndex = clickedIndex
+                            selectedIndex = gridIndex
                             selectedSquareName = clickedSquareName
-                            square.setBackgroundColor(Color.parseColor("#80FFFF00"))
+                            cell.setBackgroundColor(Color.parseColor("#80FFFF00"))
                         } else {
                             selectedIndex = -1
                             selectedSquareName = ""
@@ -390,13 +434,17 @@ class BotMatchActivity : AppCompatActivity() {
                     }
                 }
 
-
-
-                boardGrid.addView(square)
+                boardGrid.addView(cell)
             }
 
-            // 3. Now that the UI board is built, if the player is Black, let the Bot (White) open
-            if (isFlipped) {
+            // Render current position & move history from Python
+            syncBoardFromFen(botLogic.callAttr("get_fen").toString())
+            updateMoveHistory()
+
+            // 3. If it's the bot's turn (either opening as White, or resumed mid-turn), trigger Stockfish
+            val moveCount = botLogic.callAttr("get_move_history").asList().size
+            val isBotTurn = (isFlipped && moveCount % 2 == 0) || (!isFlipped && moveCount % 2 == 1)
+            if (isBotTurn && !checkGameOver()) {
                 requestBotMove()
             }
         }
@@ -452,4 +500,16 @@ class BotMatchActivity : AppCompatActivity() {
         }
         return board
     }
+
+    override fun onPause() {
+        super.onPause()
+        saveStateCallback?.invoke()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        soundManager?.release()
+    }
+
+
 }

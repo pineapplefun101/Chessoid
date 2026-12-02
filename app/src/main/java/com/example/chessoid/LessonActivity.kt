@@ -18,6 +18,8 @@ import android.widget.FrameLayout
 
 class LessonActivity : AppCompatActivity() {
 
+    private var soundManager: SoundManager? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -27,6 +29,8 @@ class LessonActivity : AppCompatActivity() {
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
+
+        soundManager = SoundManager(this)
 
         val lesson = CoachCatalog.getLessonById(intent.getStringExtra("LESSON_ID"))
         if (lesson == null) {
@@ -196,6 +200,8 @@ class LessonActivity : AppCompatActivity() {
                             if (updatedFen.isNotEmpty()) {
                                 currentFen = updatedFen
                                 renderBoard()
+                                soundManager?.playMove()
+
 
                                 val replyUci = currentStep.opponentReplyUci
                                 if (replyUci != null) {
@@ -210,6 +216,7 @@ class LessonActivity : AppCompatActivity() {
                                         if (afterReplyFen.isNotEmpty()) {
                                             currentFen = afterReplyFen
                                             renderBoard()
+                                            soundManager?.playMove()
                                         }
                                         stepIndex++
                                         isWaitingForReply = false
@@ -302,5 +309,9 @@ class LessonActivity : AppCompatActivity() {
             }
         }
         return board
+    }
+    override fun onDestroy() {
+        super.onDestroy()
+        soundManager?.release()
     }
 }

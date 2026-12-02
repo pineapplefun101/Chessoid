@@ -94,17 +94,24 @@ class HistoryActivity : AppCompatActivity() {
             // Duration: "2:14"
             tvDuration.text = formatDuration(record.durationMs)
 
-            banner.setOnClickListener {
-                val replayIntent = Intent(this, MatchReplayActivity::class.java).apply {
-                    putExtra("TITLE", tvTitle.text.toString())
-                    putExtra("RESULT", record.result)
-                    putExtra("PLAYER_COLOR", record.playerColor)
-                    putExtra("STARTING_FEN", record.startingFen)
-                    putExtra("MOVE_HISTORY", record.moveHistory)
+            if (record.gameType != "PUZZLE" && record.moveHistory.isNotBlank()) {
+                banner.isClickable = true
+                banner.isFocusable = true
+                banner.setOnClickListener {
+                    val replayIntent = Intent(this, MatchReplayActivity::class.java).apply {
+                        putExtra("TITLE", tvTitle.text.toString())
+                        putExtra("RESULT", record.result)
+                        putExtra("PLAYER_COLOR", record.playerColor)
+                        putExtra("STARTING_FEN", record.startingFen)
+                        putExtra("MOVE_HISTORY", record.moveHistory)
+                    }
+                    startActivity(replayIntent)
                 }
-                startActivity(replayIntent)
+            } else {
+                banner.isClickable = false
+                banner.isFocusable = false
+                banner.foreground = null
             }
-
             historyContainer.addView(banner)
         }
 

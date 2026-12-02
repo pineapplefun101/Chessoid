@@ -1,7 +1,10 @@
 package com.example.chessoid
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -13,8 +16,13 @@ import androidx.core.view.WindowInsetsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
+import androidx.appcompat.app.AlertDialog
 
 class PuzzleActivity : AppCompatActivity() {
+
+    private var soundManager: SoundManager? = null
+    private lateinit var sessionManager: SessionManager
+    private var savePuzzleCallback: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +33,8 @@ class PuzzleActivity : AppCompatActivity() {
             v.setPadding(systemBars.left, systemBars.top, systemBars.right, systemBars.bottom)
             insets
         }
+
+        soundManager = SoundManager(this)
 
         // Extract the puzzle database to internal storage if not already copied
         val dbFile = File(filesDir, "puzzles.db")
@@ -49,9 +59,13 @@ class PuzzleActivity : AppCompatActivity() {
         val btnHint = findViewById<LinearLayout>(R.id.btnShowSolution)
         val btnSkip = findViewById<LinearLayout>(R.id.btnNextPuzzle)
         val historyDb = HistoryDbHelper(this)
+        sessionManager = SessionManager(this)
 
         boardGrid.post {
             val squareSize = boardGrid.width / 8
+            val pieceViews = arrayOfNulls<ImageView>(64)
+            val rankViews = arrayOfNulls<TextView>(8)
+            val fileViews = arrayOfNulls<TextView>(8)
 
             var currentStreak = 0
             var targetElo = 1000
@@ -64,6 +78,24 @@ class PuzzleActivity : AppCompatActivity() {
             var currentPuzzleRating = 1000
             var puzzleStartTime = System.currentTimeMillis()
 
+            var priorElapsedMs = 0L
+
+            savePuzzleCallback = {
+                val remaining = chessLogic.callAttr("get_remaining_solution").toString()
+                val currentFen = chessLogic.callAttr("get_fen").toString()
+                if (remaining.isNotEmpty() && currentFen.isNotEmpty()) {
+                    val totalElapsed = priorElapsedMs + (System.currentTimeMillis() - puzzleStartTime)
+                    sessionManager.savePuzzle(
+                        fen = currentFen,
+                        remainingMoves = remaining,
+                        rating = currentPuzzleRating,
+                        streak = currentStreak,
+                        targetElo = targetElo,
+                        elapsedMs = totalElapsed
+                    )
+                }
+            }
+
             fun clearHighlights() {
                 for (i in 0..63) {
                     boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
@@ -72,11 +104,39 @@ class PuzzleActivity : AppCompatActivity() {
                 selectedSquareName = ""
                 currentLegalMoves = emptyList()
             }
+
+            fun updateCoordinateLabels() {
+                for (row in 0..7) {
+                    rankViews[row]?.text =
+                        if (isFlipped) (row + 1).toString() else (8 - row).toString()
+                }
+                for (col in 0..7) {
+                    fileViews[col]?.text =
+                        if (isFlipped) ('h' - col).toString() else ('a' + col).toString()
+                }
+            }
+
+            fun syncBoardFromFen(fenString: String) {
+                val boardArray = fenToBoardArray(fenString)
+                for (gridIndex in 0..63) {
+                    val boardIndex = if (isFlipped) 63 - gridIndex else gridIndex
+                    val pieceImageId = boardArray[boardIndex]
+                    val pieceView = pieceViews[gridIndex] ?: continue
+
+                    if (pieceImageId != 0) {
+                        pieceView.setImageResource(pieceImageId)
+                    } else {
+                        pieceView.setImageDrawable(null)
+                    }
+                }
+            }
+
             fun loadNewPuzzle() {
                 isLocked = false
                 clearHighlights()
 
-                val rawResult = chessLogic.callAttr("load_puzzle_by_elo", dbPath, targetElo).toString()
+                val rawResult =
+                    chessLogic.callAttr("load_puzzle_by_elo", dbPath, targetElo).toString()
                 if (rawResult.isEmpty()) return
 
                 val parts = rawResult.split("|")
@@ -85,108 +145,175 @@ class PuzzleActivity : AppCompatActivity() {
 
                 currentPuzzleRating = puzzleRating.toIntOrNull() ?: targetElo
                 puzzleStartTime = System.currentTimeMillis()
+                priorElapsedMs = 0L
 
                 tvPuzzleElo.text = "Elo: $puzzleRating"
 
-                val boardArray = fenToBoardArray(fenString)
                 val fenParts = fenString.split(" ")
                 isFlipped = (fenParts.size > 1 && fenParts[1] == "b")
                 tvPuzzleStatus.text = if (isFlipped) "Black to Move" else "White to Move"
 
-                for (gridIndex in 0..63) {
-                    val boardIndex = if (isFlipped) 63 - gridIndex else gridIndex
-                    val pieceImageId = boardArray[boardIndex]
-                    val square = boardGrid.getChildAt(gridIndex) as ImageView
-
-                    if (pieceImageId != 0) {
-                        square.setImageResource(pieceImageId)
-                    } else {
-                        square.setImageDrawable(null)
-                    }
-                }
+                updateCoordinateLabels()
+                syncBoardFromFen(fenString)
             }
 
             // Skip button (|>) - Resets streak and loads next puzzle
             btnSkip.setOnClickListener {
                 if (isLocked) return@setOnClickListener
+                sessionManager.clearPuzzle()
                 currentStreak = 0
                 streakText.text = "Streak: $currentStreak"
                 loadNewPuzzle()
             }
 
-            // Hint button (>) - Plays the next move in the solution
+            // Hint button (>) - Plays the next player move (and opponent reply if any)
             btnHint.setOnClickListener {
                 if (isLocked) return@setOnClickListener
                 val result = chessLogic.callAttr("pop_hint_move").toString()
+                val parts = result.split("|")
 
-                if (result.startsWith("MOVE:") || result.startsWith("LAST:")) {
-                    val moveUci = result.split(":")[1]
-                    movePieceOnUi(moveUci, boardGrid, isFlipped)
-
-                    currentStreak = 0
-                    streakText.text = "Streak: $currentStreak"
-                    clearHighlights()
-
-                    if (result.startsWith("LAST:")) {
+                when (parts[0]) {
+                    "MOVE" -> {
                         isLocked = true
+                        currentStreak = 0
+                        streakText.text = "Streak: $currentStreak"
+                        clearHighlights()
+                        syncBoardFromFen(parts[1])
+                        soundManager?.playMove()
+
+                        boardGrid.postDelayed({
+                            syncBoardFromFen(parts[2])
+                            soundManager?.playMove()
+                            isLocked = false
+                        }, 400)
+                    }
+
+                    "LAST" -> {
+                        isLocked = true
+                        sessionManager.clearPuzzle()
+                        currentStreak = 0
+                        streakText.text = "Streak: $currentStreak"
+                        clearHighlights()
+                        syncBoardFromFen(parts[1])
+                        soundManager?.playMove()
+
                         boardGrid.postDelayed({ loadNewPuzzle() }, 1000)
                     }
                 }
             }
 
-            // Build the 64 squares once
+            // Build the 64 squares with in-corner coordinates
             for (gridIndex in 0..63) {
-                val square = ImageView(this)
-                square.tag = gridIndex
-                square.setBackgroundColor(Color.TRANSPARENT)
-                square.setPadding(8, 8, 8, 8)
-                square.scaleType = ImageView.ScaleType.FIT_XY
+                val row = gridIndex / 8
+                val col = gridIndex % 8
+                val isLightSquare = (row + col) % 2 == 0
+                val coordColor =
+                    if (isLightSquare) Color.parseColor("#525252") else Color.parseColor("#EAEAEA")
 
-                val params = GridLayout.LayoutParams()
-                params.width = squareSize
-                params.height = squareSize
-                square.layoutParams = params
+                val cell = FrameLayout(this).apply {
+                    setBackgroundColor(Color.TRANSPARENT)
+                    layoutParams = GridLayout.LayoutParams().apply {
+                        width = squareSize
+                        height = squareSize
+                    }
+                }
 
-                square.setOnClickListener {
+                val pieceView = ImageView(this).apply {
+                    setPadding(8, 8, 8, 8)
+                    scaleType = ImageView.ScaleType.FIT_XY
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT
+                    )
+                }
+                pieceViews[gridIndex] = pieceView
+                cell.addView(pieceView)
+
+                // Rank label (1-8) in top-left corner of leftmost column
+                if (col == 0) {
+                    val tvRank = TextView(this).apply {
+                        setTextColor(coordColor)
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(5, 2, 0, 0)
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.TOP or Gravity.START
+                        )
+                    }
+                    rankViews[row] = tvRank
+                    cell.addView(tvRank)
+                }
+
+                // File label (a-h) in bottom-right corner of bottom row
+                if (row == 7) {
+                    val tvFile = TextView(this).apply {
+                        setTextColor(coordColor)
+                        textSize = 10f
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(0, 0, 5, 2)
+                        layoutParams = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.BOTTOM or Gravity.END
+                        )
+                    }
+                    fileViews[col] = tvFile
+                    cell.addView(tvFile)
+                }
+
+                cell.setOnClickListener {
                     if (isLocked) return@setOnClickListener
 
-                    val clickedIndex = square.tag as Int
-                    val clickedSquareName = gridIndexToSquareName(clickedIndex, isFlipped)
+                    val clickedSquareName = gridIndexToSquareName(gridIndex, isFlipped)
 
                     // CASE 1: EXECUTE A MOVE
                     if (selectedIndex != -1 && currentLegalMoves.contains(clickedSquareName)) {
                         val moveUci = selectedSquareName + clickedSquareName
                         val result = chessLogic.callAttr("check_puzzle_move", moveUci).toString()
+                        val parts = result.split("|")
 
-                        if (result == "WRONG") {
-                            isLocked = true
-                            square.setBackgroundColor(Color.parseColor("#80FF0000"))
-                            currentStreak = 0
-                            targetElo = 1000
-                            streakText.text = "Streak: $currentStreak"
-
-                            historyDb.insertMatch(
-                                gameType = "PUZZLE",
-                                result = "LOSS",
-                                difficulty = currentPuzzleRating,
-                                playerColor = if (isFlipped) "black" else "white",
-                                durationMs = System.currentTimeMillis() - puzzleStartTime
-                            )
-
-                            boardGrid.postDelayed({ loadNewPuzzle() }, 600)
-                        } else {
-                            movePieceOnUi(moveUci, boardGrid, isFlipped)
-                            clearHighlights()
-
-                            if (result.startsWith("CORRECT:")) {
+                        when (parts[0]) {
+                            "WRONG" -> {
                                 isLocked = true
-                                val botReplyUci = result.split(":")[1]
+                                sessionManager.clearPuzzle()
+                                cell.setBackgroundColor(Color.parseColor("#80FF0000"))
+                                currentStreak = 0
+                                targetElo = 1000
+                                streakText.text = "Streak: $currentStreak"
+
+                                historyDb.insertMatch(
+                                    gameType = "PUZZLE",
+                                    result = "LOSS",
+                                    difficulty = currentPuzzleRating,
+                                    playerColor = if (isFlipped) "black" else "white",
+                                    durationMs = System.currentTimeMillis() - puzzleStartTime
+                                )
+
+                                boardGrid.postDelayed({ loadNewPuzzle() }, 600)
+                            }
+
+                            "CORRECT" -> {
+                                isLocked = true
+                                clearHighlights()
+                                syncBoardFromFen(parts[1])
+                                soundManager?.playMove()
+
                                 boardGrid.postDelayed({
-                                    movePieceOnUi(botReplyUci, boardGrid, isFlipped)
+                                    syncBoardFromFen(parts[2])
+                                    soundManager?.playMove()
                                     isLocked = false
                                 }, 400)
-                            } else if (result == "SOLVED") {
+                            }
+
+                            "SOLVED" -> {
                                 isLocked = true
+                                sessionManager.clearPuzzle()
+                                clearHighlights()
+                                syncBoardFromFen(parts[1])
+                                soundManager?.playMove()
+
                                 currentStreak++
                                 targetElo = (targetElo + eloStep).coerceAtMost(2800)
                                 streakText.text = "Streak: $currentStreak"
@@ -207,26 +334,68 @@ class PuzzleActivity : AppCompatActivity() {
                     else {
                         clearHighlights()
 
-                        val pyLegalMoves = chessLogic.callAttr("get_legal_moves", clickedSquareName).asList()
+                        val pyLegalMoves =
+                            chessLogic.callAttr("get_legal_moves", clickedSquareName).asList()
                         currentLegalMoves = pyLegalMoves.map { it.toString() }
 
                         for (destName in currentLegalMoves) {
                             val destIndex = squareNameToGridIndex(destName, isFlipped)
-                            boardGrid.getChildAt(destIndex).setBackgroundColor(Color.parseColor("#8000FF00"))
+                            boardGrid.getChildAt(destIndex)
+                                .setBackgroundColor(Color.parseColor("#8000FF00"))
                         }
 
                         if (currentLegalMoves.isNotEmpty()) {
-                            selectedIndex = clickedIndex
+                            selectedIndex = gridIndex
                             selectedSquareName = clickedSquareName
-                            square.setBackgroundColor(Color.parseColor("#80FFFF00"))
+                            cell.setBackgroundColor(Color.parseColor("#80FFFF00"))
                         }
                     }
                 }
 
-                boardGrid.addView(square)
+                boardGrid.addView(cell)
             }
 
-            loadNewPuzzle()
+            fun restoreSavedPuzzle(saved: SavedPuzzle) {
+                isLocked = false
+                clearHighlights()
+
+                currentStreak = saved.streak
+                targetElo = saved.targetElo
+                currentPuzzleRating = saved.rating
+                priorElapsedMs = saved.elapsedMs
+                puzzleStartTime = System.currentTimeMillis()
+
+                streakText.text = "Streak: $currentStreak"
+                tvPuzzleElo.text = "Elo: ${saved.rating}"
+
+                val fenString = chessLogic
+                    .callAttr("restore_puzzle_state", saved.fen, saved.remainingMoves)
+                    .toString()
+                val fenParts = fenString.split(" ")
+                isFlipped = (fenParts.size > 1 && fenParts[1] == "b")
+                tvPuzzleStatus.text = if (isFlipped) "Black to Move" else "White to Move"
+
+                updateCoordinateLabels()
+                syncBoardFromFen(fenString)
+            }
+
+            val savedPuzzle = sessionManager.loadPuzzle()
+            if (savedPuzzle != null) {
+                AlertDialog.Builder(this)
+                    .setTitle("Continue Puzzle?")
+                    .setMessage("Resume your ${savedPuzzle.rating} Elo puzzle (Streak: ${savedPuzzle.streak})?")
+                    .setPositiveButton("Continue") { _, _ ->
+                        restoreSavedPuzzle(savedPuzzle)
+                    }
+                    .setNegativeButton("New Puzzle") { _, _ ->
+                        sessionManager.clearPuzzle()
+                        loadNewPuzzle()
+                    }
+                    .setCancelable(false)
+                    .show()
+            } else {
+                loadNewPuzzle()
+            }
         }
     }
 
@@ -281,14 +450,14 @@ class PuzzleActivity : AppCompatActivity() {
         return board
     }
 
-    private fun movePieceOnUi(moveUci: String, boardGrid: GridLayout, isFlipped: Boolean) {
-        val sourceIndex = squareNameToGridIndex(moveUci.substring(0, 2), isFlipped)
-        val destIndex = squareNameToGridIndex(moveUci.substring(2, 4), isFlipped)
+    override fun onPause() {
+        super.onPause()
+        savePuzzleCallback?.invoke()
+    }
 
-        val sourceSquare = boardGrid.getChildAt(sourceIndex) as ImageView
-        val destSquare = boardGrid.getChildAt(destIndex) as ImageView
-
-        destSquare.setImageDrawable(sourceSquare.drawable)
-        sourceSquare.setImageDrawable(null)
+    override fun onDestroy() {
+        super.onDestroy()
+        soundManager?.release()
     }
 }
+

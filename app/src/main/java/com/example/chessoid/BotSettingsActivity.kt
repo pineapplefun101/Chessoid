@@ -10,10 +10,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.appcompat.app.AlertDialog
 
 class BotSettingsActivity : AppCompatActivity() {
 
     private var selectedRank = 10
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -29,6 +31,26 @@ class BotSettingsActivity : AppCompatActivity() {
         val seekDifficulty = findViewById<SeekBar>(R.id.seekDifficulty)
         val radioGroupColor = findViewById<RadioGroup>(R.id.radioGroupColor)
         val btnStartMatch = findViewById<Button>(R.id.btnStartMatch)
+
+        val sessionManager = SessionManager(this)
+        val savedMatch = sessionManager.loadBotMatch()
+        if (savedMatch != null) {
+            AlertDialog.Builder(this)
+                .setTitle("Continue Bot Match?")
+                .setMessage("You have an unfinished match (Rank ${savedMatch.skillLevel}, ${savedMatch.playerColor.replaceFirstChar { it.uppercase() }}).")
+                .setPositiveButton("Continue") { _, _ ->
+                    val resumeIntent = Intent(this, BotMatchActivity::class.java).apply {
+                        putExtra("RESUME_MATCH", true)
+                    }
+                    startActivity(resumeIntent)
+                    finish()
+                }
+                .setNegativeButton("New Match") { _, _ ->
+                    sessionManager.clearBotMatch()
+                }
+                .setCancelable(false)
+                .show()
+        }
 
         // 1. Dynamic SeekBar Logic (Maps directly to 1-20 Skill Level)
         seekDifficulty.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {

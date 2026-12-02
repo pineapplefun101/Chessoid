@@ -86,3 +86,19 @@ def get_move_history():
         san_moves.append(temp_board.san(move))
         temp_board.push(move)
     return san_moves
+
+def get_fen():
+    return board.fen()
+
+def get_uci_history():
+    return " ".join(move.uci() for move in board.move_stack)
+
+def restore_from_uci_moves(uci_moves_str):
+    board.reset()
+    if uci_moves_str and uci_moves_str.strip():
+        for uci in uci_moves_str.strip().split(" "):
+            if uci:
+                board.push(chess.Move.from_uci(uci))
+    return board.fen()
+
+

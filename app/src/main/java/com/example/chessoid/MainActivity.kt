@@ -8,38 +8,29 @@ import androidx.core.view.WindowInsetsCompat
 import android.widget.ImageButton
 import android.content.Intent
 import android.media.Image
+import android.widget.LinearLayout
 
 class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
-        // 1. Find the Puzzles button by its ID
-        val btnPuzzles = findViewById<ImageButton>(R.id.btnPuzzles)
-        val btnBotMatch = findViewById<ImageButton>(R.id.btnBotMatch)
-        val btnHistory = findViewById<ImageButton>(R.id.btnHistory)
-        val btnCoaching = findViewById<ImageButton>(R.id.btnCoaching)
 
-        // 2. Set what happens when the button is clicked
-        btnPuzzles.setOnClickListener {
-            // 3. Create an Intent to transition to the PuzzleActivity
-            val intent = Intent(this, PuzzleActivity::class.java)
-            startActivity(intent)
+
+        findViewById<LinearLayout>(R.id.btnPlayBot).setOnClickListener {
+            startActivity(Intent(this, BotSettingsActivity::class.java))
         }
 
-        btnBotMatch.setOnClickListener {
-            val intent = Intent(this, BotSettingsActivity::class.java)
-            startActivity(intent)
-
+        findViewById<LinearLayout>(R.id.btnPuzzles).setOnClickListener {
+            startActivity(Intent(this, PuzzleActivity::class.java))
         }
 
-        btnHistory.setOnClickListener  {
-            val intent = Intent(this, HistoryActivity::class.java)
-            startActivity(intent)
-        }
-
-        btnCoaching.setOnClickListener {
+        findViewById<LinearLayout>(R.id.btnCoach).setOnClickListener {
             startActivity(Intent(this, CoachActivity::class.java))
+        }
+
+        findViewById<LinearLayout>(R.id.btnHistory).setOnClickListener {
+            startActivity(Intent(this, HistoryActivity::class.java))
         }
     }
 }
