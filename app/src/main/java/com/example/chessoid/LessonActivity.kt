@@ -1,7 +1,10 @@
 package com.example.chessoid
 
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
+import android.view.Gravity
+import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -12,9 +15,6 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
-import android.view.Gravity
-import android.graphics.Typeface
-import android.widget.FrameLayout
 
 class LessonActivity : AppCompatActivity() {
 
@@ -32,8 +32,8 @@ class LessonActivity : AppCompatActivity() {
 
         soundManager = SoundManager(this)
 
-        val lesson = CoachCatalog.getLessonById(intent.getStringExtra("LESSON_ID"))
-        if (lesson == null) {
+        val lessonId = intent.getStringExtra("LESSON_ID")
+        var activeLesson = CoachCatalog.getLessonById(lessonId) ?: run {
             finish()
             return
         }
@@ -49,14 +49,16 @@ class LessonActivity : AppCompatActivity() {
         val btnHint = findViewById<LinearLayout>(R.id.btnHint)
         val btnRestart = findViewById<LinearLayout>(R.id.btnRestart)
 
-        tvLessonHeader.text = lesson.title
-        val isFlipped = (lesson.playerColor == "black")
+        val isFlipped = (activeLesson.playerColor == "black")
 
-
-        var currentFen = lesson.startingFen.ifEmpty { CoachCatalog.STANDARD_START_FEN }
+        var currentFen = activeLesson.startingFen.ifEmpty { CoachCatalog.STANDARD_START_FEN }
+        var stageIndex = 0
         var stepIndex = 0
-        var selectedBoardIndex: Int? = null
+        var mistakes = 0
+        var isLessonComplete = false
         var isWaitingForReply = false
+        var selectedSquareName = ""
+        var currentLegalMoves = listOf<String>()
 
         boardGrid.post {
             val squareSize = boardGrid.width / 8
@@ -66,22 +68,8 @@ class LessonActivity : AppCompatActivity() {
                 for (i in 0..63) {
                     boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
                 }
-            }
-
-            fun boardIndexToGridIndex(boardIdx: Int): Int {
-                return if (isFlipped) 63 - boardIdx else boardIdx
-            }
-
-            fun uciSquareToBoardIndex(sq: String): Int {
-                val file = sq[0] - 'a'
-                val rank = sq[1] - '1'
-                return (7 - rank) * 8 + file
-            }
-
-            fun boardIndexToUciSquare(boardIdx: Int): String {
-                val file = 'a' + (boardIdx % 8)
-                val rank = 8 - (boardIdx / 8)
-                return "$file$rank"
+                selectedSquareName = ""
+                currentLegalMoves = emptyList()
             }
 
             fun renderBoard() {
@@ -98,13 +86,72 @@ class LessonActivity : AppCompatActivity() {
                 }
             }
 
+            fun updateHeader() {
+                val currentStage = activeLesson.stages[stageIndex]
+                tvLessonHeader.text = "${activeLesson.title} (${stageIndex + 1}/${activeLesson.stages.size}) - ${currentStage.name}"
+            }
+
             fun updatePrompt() {
-                if (stepIndex >= lesson.steps.size) {
-                    tvCoachPrompt.text = "Lesson Complete! You've mastered ${lesson.title}. Tap Restart to drill it again."
+                updateHeader()
+                val currentStage = activeLesson.stages[stageIndex]
+
+                if (isLessonComplete) {
+                    val scoreText = if (mistakes == 0) {
+                        "Perfect! You nailed the ${currentStage.variationName} with 0 mistakes."
+                    } else {
+                        "Completed (${currentStage.variationName}) with $mistakes mistake(s)."
+                    }
+                    tvCoachPrompt.text = "$scoreText Tap Restart to run it again."
                     tvCoachPrompt.setTextColor(Color.parseColor("#4CAF50"))
+                    return
+                }
+
+                if (currentStage.isTestMode) {
+                    val opponentLabel = if (isFlipped) "White" else "Black"
+                    tvCoachPrompt.text = when (stepIndex) {
+                        0 -> "Mastery Test: Start the ${activeLesson.title} on your own."
+                        else -> "$opponentLabel responded! Play the right continuation from memory. (Mistakes: $mistakes)"
+                    }
                 } else {
-                    tvCoachPrompt.text = lesson.steps[stepIndex].instruction
-                    tvCoachPrompt.setTextColor(Color.WHITE)
+                    tvCoachPrompt.text = currentStage.steps[stepIndex].instruction
+                }
+                tvCoachPrompt.setTextColor(Color.WHITE)
+            }
+
+            fun advanceAfterMove() {
+                val currentStage = activeLesson.stages[stageIndex]
+                stepIndex++
+
+                if (stepIndex < currentStage.steps.size) {
+                    isWaitingForReply = false
+                    updatePrompt()
+                    return
+                }
+
+                // Current stage is finished
+                if (stageIndex + 1 < activeLesson.stages.size) {
+                    val nextStage = activeLesson.stages[stageIndex + 1]
+                    isWaitingForReply = true
+                    tvCoachPrompt.text = "${currentStage.name} complete! Next up: ${nextStage.name}..."
+                    tvCoachPrompt.setTextColor(Color.parseColor("#4CAF50"))
+
+                    boardGrid.postDelayed({
+                        stageIndex++
+                        stepIndex = 0
+                        if (activeLesson.stages[stageIndex].isTestMode) {
+                            mistakes = 0
+                        }
+                        currentFen = activeLesson.startingFen.ifEmpty { CoachCatalog.STANDARD_START_FEN }
+                        clearHighlights()
+                        renderBoard()
+                        isWaitingForReply = false
+                        updatePrompt()
+                    }, 1500)
+                } else {
+                    // Final stage (Mastery Test) finished
+                    isLessonComplete = true
+                    isWaitingForReply = false
+                    updatePrompt()
                 }
             }
 
@@ -123,7 +170,6 @@ class LessonActivity : AppCompatActivity() {
                     }
                 }
 
-                // Piece image fills the square
                 val pieceView = ImageView(this).apply {
                     setPadding(8, 8, 8, 8)
                     scaleType = ImageView.ScaleType.FIT_XY
@@ -135,7 +181,6 @@ class LessonActivity : AppCompatActivity() {
                 pieceViews[gridIndex] = pieceView
                 cell.addView(pieceView)
 
-                // Rank label (1-8) in top-left corner of leftmost column
                 if (col == 0) {
                     val rankText = if (isFlipped) (row + 1).toString() else (8 - row).toString()
                     val tvRank = TextView(this).apply {
@@ -153,7 +198,6 @@ class LessonActivity : AppCompatActivity() {
                     cell.addView(tvRank)
                 }
 
-                // File label (a-h) in bottom-right corner of bottom row
                 if (row == 7) {
                     val fileText = if (isFlipped) ('h' - col).toString() else ('a' + col).toString()
                     val tvFile = TextView(this).apply {
@@ -172,24 +216,15 @@ class LessonActivity : AppCompatActivity() {
                 }
 
                 cell.setOnClickListener {
-                    if (isWaitingForReply || stepIndex >= lesson.steps.size) return@setOnClickListener
+                    if (isWaitingForReply || isLessonComplete) return@setOnClickListener
 
-                    val clickedBoardIndex = if (isFlipped) 63 - gridIndex else gridIndex
-                    val currentStep = lesson.steps[stepIndex]
+                    val currentStage = activeLesson.stages[stageIndex]
+                    val currentStep = currentStage.steps[stepIndex]
+                    val clickedSquareName = gridIndexToSquareName(gridIndex, isFlipped)
 
-                    if (selectedBoardIndex == null) {
-                        selectedBoardIndex = clickedBoardIndex
-                        clearHighlights()
-                        cell.setBackgroundColor(Color.parseColor("#66FFEB3B"))
-                    } else if (selectedBoardIndex == clickedBoardIndex) {
-                        selectedBoardIndex = null
-                        clearHighlights()
-                    } else {
-                        val fromSq = boardIndexToUciSquare(selectedBoardIndex!!)
-                        val toSq = boardIndexToUciSquare(clickedBoardIndex)
-                        val attemptedUci = fromSq + toSq
-
-                        selectedBoardIndex = null
+                    // CASE 1: EXECUTE A MOVE (tapped a highlighted green legal destination)
+                    if (selectedSquareName.isNotEmpty() && currentLegalMoves.contains(clickedSquareName)) {
+                        val attemptedUci = selectedSquareName + clickedSquareName
                         clearHighlights()
 
                         if (attemptedUci == currentStep.expectedMoveUci) {
@@ -201,7 +236,6 @@ class LessonActivity : AppCompatActivity() {
                                 currentFen = updatedFen
                                 renderBoard()
                                 soundManager?.playMove()
-
 
                                 val replyUci = currentStep.opponentReplyUci
                                 if (replyUci != null) {
@@ -218,26 +252,39 @@ class LessonActivity : AppCompatActivity() {
                                             renderBoard()
                                             soundManager?.playMove()
                                         }
-                                        stepIndex++
-                                        isWaitingForReply = false
-                                        updatePrompt()
+                                        advanceAfterMove()
                                     }, 500)
                                 } else {
-                                    stepIndex++
-                                    updatePrompt()
+                                    advanceAfterMove()
                                 }
                             }
                         } else {
-                            cell.setBackgroundColor(Color.parseColor("#66F44336"))
-                            val expectedFrom = currentStep.expectedMoveUci.substring(0, 2)
-                            val expectedTo = currentStep.expectedMoveUci.substring(2, 4)
-                            tvCoachPrompt.text = "Not quite — move from $expectedFrom to $expectedTo (or tap Hint)."
+                            if (currentStage.isTestMode) {
+                                mistakes++
+                                tvCoachPrompt.text = "Not the line! Try again from memory. (Mistakes: $mistakes)"
+                            } else {
+                                tvCoachPrompt.text = "Not quite! Try again - ${currentStep.instruction}"
+                            }
                             tvCoachPrompt.setTextColor(Color.parseColor("#F44336"))
+                        }
+                    }
+                    // CASE 2: SELECT A PIECE & HIGHLIGHT LEGAL MOVES
+                    else {
+                        clearHighlights()
 
-                            boardGrid.postDelayed({
-                                clearHighlights()
-                                updatePrompt()
-                            }, 900)
+                        val pyLegalMoves = chessLogic
+                            .callAttr("get_legal_moves_for_fen", currentFen, clickedSquareName)
+                            .asList()
+                        currentLegalMoves = pyLegalMoves.map { it.toString() }
+
+                        for (destName in currentLegalMoves) {
+                            val destIndex = squareNameToGridIndex(destName, isFlipped)
+                            boardGrid.getChildAt(destIndex).setBackgroundColor(Color.parseColor("#8000FF00"))
+                        }
+
+                        if (currentLegalMoves.isNotEmpty()) {
+                            selectedSquareName = clickedSquareName
+                            cell.setBackgroundColor(Color.parseColor("#80FFFF00"))
                         }
                     }
                 }
@@ -247,23 +294,32 @@ class LessonActivity : AppCompatActivity() {
 
             // Hint: highlight the exact from (blue) and to (green) squares
             btnHint.setOnClickListener {
-                if (isWaitingForReply || stepIndex >= lesson.steps.size) return@setOnClickListener
-                val uci = lesson.steps[stepIndex].expectedMoveUci
-                val fromGrid = boardIndexToGridIndex(uciSquareToBoardIndex(uci.substring(0, 2)))
-                val toGrid = boardIndexToGridIndex(uciSquareToBoardIndex(uci.substring(2, 4)))
+                if (isWaitingForReply || isLessonComplete) return@setOnClickListener
+                val currentStage = activeLesson.stages[stageIndex]
+                val uci = currentStage.steps[stepIndex].expectedMoveUci
+                val fromGrid = squareNameToGridIndex(uci.substring(0, 2), isFlipped)
+                val toGrid = squareNameToGridIndex(uci.substring(2, 4), isFlipped)
+
+                if (currentStage.isTestMode) {
+                    mistakes++
+                    tvCoachPrompt.text = "Hint used - play the highlighted move. (Mistakes: $mistakes)"
+                    tvCoachPrompt.setTextColor(Color.parseColor("#FFA726"))
+                }
 
                 clearHighlights()
-                selectedBoardIndex = null
                 boardGrid.getChildAt(fromGrid).setBackgroundColor(Color.parseColor("#663B82F6"))
                 boardGrid.getChildAt(toGrid).setBackgroundColor(Color.parseColor("#664CAF50"))
             }
 
-            // Restart: reset to step 1
+            // Restart: reset back to Stage 1 and roll a fresh random Mastery Test
             btnRestart.setOnClickListener {
                 if (isWaitingForReply) return@setOnClickListener
-                currentFen = lesson.startingFen.ifEmpty { CoachCatalog.STANDARD_START_FEN }
+                activeLesson = CoachCatalog.getLessonById(lessonId) ?: activeLesson
+                currentFen = activeLesson.startingFen.ifEmpty { CoachCatalog.STANDARD_START_FEN }
+                stageIndex = 0
                 stepIndex = 0
-                selectedBoardIndex = null
+                mistakes = 0
+                isLessonComplete = false
                 clearHighlights()
                 renderBoard()
                 updatePrompt()
@@ -272,6 +328,20 @@ class LessonActivity : AppCompatActivity() {
             renderBoard()
             updatePrompt()
         }
+    }
+
+    private fun gridIndexToSquareName(gridIndex: Int, isFlipped: Boolean): String {
+        val boardIndex = if (isFlipped) 63 - gridIndex else gridIndex
+        val col = boardIndex % 8
+        val row = boardIndex / 8
+        return "${'a' + col}${8 - row}"
+    }
+
+    private fun squareNameToGridIndex(squareName: String, isFlipped: Boolean): Int {
+        val col = squareName[0] - 'a'
+        val row = 8 - squareName[1].digitToInt()
+        val boardIndex = (row * 8) + col
+        return if (isFlipped) 63 - boardIndex else boardIndex
     }
 
     private fun charToDrawable(c: Char): Int {
@@ -310,6 +380,7 @@ class LessonActivity : AppCompatActivity() {
         }
         return board
     }
+
     override fun onDestroy() {
         super.onDestroy()
         soundManager?.release()

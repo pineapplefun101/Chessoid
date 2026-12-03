@@ -1,3 +1,5 @@
+import random
+import time
 import chess
 import chess.engine
 
@@ -5,15 +7,31 @@ import chess.engine
 board = chess.Board()
 engine = None
 
-def init_engine(binary_path, elo):
-    global engine
-    # Close any existing engine ghost processes
+def init_engine(engine_path, skill_level):
+    global engine, current_rank
+    current_rank = int(skill_level)
+
     if engine is not None:
-        engine.quit()
+        try:
+            engine.quit()
+        except Exception:
+            pass
 
-    # Boot up the Stockfish binary
-    engine = chess.engine.SimpleEngine.popen_uci(binary_path)
+    engine = chess.engine.SimpleEngine.popen_uci(engine_path)
 
+    # Ranks 1-6 sit at Skill Level 0 (weakened further via blunder chance & depth=1)
+    # Ranks 7-20 scale across Stockfish Skill Level 0 -> 20
+    if current_rank <= 6:
+        sf_skill = 0
+    elif current_rank >= 20:
+        sf_skill = 20
+    else:
+        sf_skill = int((current_rank - 7) * 20 / 13)
+
+    engine.configure({
+        "UCI_LimitStrength": False,
+        "Skill Level": sf_skill
+    })
 
 def configure_bot(engine, skill_level: int):
     # Clamp strictly between 1 and 20 (Stockfish accepts 0-20)
@@ -39,16 +57,40 @@ def make_move(move_uci):
     return False
 
 def get_bot_reply():
-    if not engine or board.is_game_over():
+    if board.is_game_over():
         return "GAME_OVER"
 
-    # Give the engine 0.5 seconds to think.
-    # At lower Elos, it instantly finds bad moves. At high Elos, it needs time.
-    result = engine.play(board, chess.engine.Limit(time=0.5))
+    start_time = time.monotonic()
 
-    # Push the bot's chosen move to our internal board
-    board.push(result.move)
-    return result.move.uci()
+    # Beginner blunder injection for Ranks 1-5
+    blunder_chances = {1: 0.55, 2: 0.40, 3: 0.28, 4: 0.16, 5: 0.08}
+    blunder_prob = blunder_chances.get(current_rank, 0.0)
+
+    if blunder_prob > 0 and random.random() < blunder_prob:
+        move = random.choice(list(board.legal_moves))
+    else:
+        if current_rank <= 3:
+            limit = chess.engine.Limit(depth=1)
+        elif current_rank <= 6:
+            limit = chess.engine.Limit(depth=2)
+        elif current_rank <= 10:
+            limit = chess.engine.Limit(depth=4, time=0.1)
+        elif current_rank <= 15:
+            limit = chess.engine.Limit(depth=8, time=0.25)
+        else:
+            limit = chess.engine.Limit(time=0.5)
+
+        result = engine.play(board, limit)
+        move = result.move
+
+    # Enforce a short, natural thinking pause without slowing down deeper ranks
+    min_delay = random.uniform(0.45, 0.75)
+    elapsed = time.monotonic() - start_time
+    if elapsed < min_delay:
+        time.sleep(min_delay - elapsed)
+
+    board.push(move)
+    return move.uci()
 
 def reset_board():
     global board

@@ -219,6 +219,20 @@ def apply_uci_move(fen, uci_move):
         pass
     return ""
 
+def get_legal_moves_for_fen(fen, square_name):
+    """Returns legal destination squares for a piece given a FEN string."""
+    temp_board = chess.Board(fen) if fen else chess.Board()
+    try:
+        square_index = chess.parse_square(square_name)
+    except ValueError:
+        return []
+
+    return [
+        chess.square_name(move.to_square)
+        for move in temp_board.legal_moves
+        if move.from_square == square_index
+    ]
+
 def get_remaining_solution():
     return " ".join(current_solution)
 

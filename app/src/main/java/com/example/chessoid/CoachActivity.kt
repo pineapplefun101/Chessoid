@@ -31,7 +31,7 @@ class CoachActivity : AppCompatActivity() {
             banner.findViewById<TextView>(R.id.tvLessonTitle).text = lesson.title
             banner.findViewById<TextView>(R.id.tvLessonCategory).text = lesson.category
             banner.findViewById<TextView>(R.id.tvLessonSummary).text = lesson.summary
-            banner.findViewById<TextView>(R.id.tvLessonSteps).text = "${lesson.steps.size} Steps"
+            banner.findViewById<TextView>(R.id.tvLessonSteps).text = "${lesson.stages.size} Stages"
 
             banner.setOnClickListener {
                 val intent = Intent(this, LessonActivity::class.java).apply {
