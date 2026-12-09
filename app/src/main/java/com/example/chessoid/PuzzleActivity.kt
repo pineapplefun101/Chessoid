@@ -59,6 +59,7 @@ class PuzzleActivity : AppCompatActivity() {
         val btnHint = findViewById<LinearLayout>(R.id.btnShowSolution)
         val btnSkip = findViewById<LinearLayout>(R.id.btnNextPuzzle)
         val historyDb = HistoryDbHelper(this)
+        val promotionBar = PromotionBarController(findViewById(R.id.promotionBar))
         sessionManager = SessionManager(this)
 
         boardGrid.post {
@@ -132,6 +133,7 @@ class PuzzleActivity : AppCompatActivity() {
             }
 
             fun loadNewPuzzle() {
+                promotionBar.hide()
                 isLocked = false
                 clearHighlights()
 
@@ -159,6 +161,7 @@ class PuzzleActivity : AppCompatActivity() {
 
             // Skip button (|>) - Resets streak and loads next puzzle
             btnSkip.setOnClickListener {
+                promotionBar.hide()
                 if (isLocked) return@setOnClickListener
                 sessionManager.clearPuzzle()
                 currentStreak = 0
@@ -168,6 +171,7 @@ class PuzzleActivity : AppCompatActivity() {
 
             // Hint button (>) - Plays the next player move (and opponent reply if any)
             btnHint.setOnClickListener {
+                promotionBar.hide()
                 if (isLocked) return@setOnClickListener
                 val result = chessLogic.callAttr("pop_hint_move").toString()
                 val parts = result.split("|")
@@ -196,6 +200,67 @@ class PuzzleActivity : AppCompatActivity() {
                         clearHighlights()
                         syncBoardFromFen(parts[1])
                         soundManager?.playMove()
+
+                        boardGrid.postDelayed({ loadNewPuzzle() }, 1000)
+                    }
+                }
+            }
+
+            fun submitPuzzleMove(moveUci: String, targetCell: android.view.View) {
+                val result = chessLogic.callAttr("check_puzzle_move", moveUci).toString()
+                val parts = result.split("|")
+
+                when (parts[0]) {
+                    "WRONG" -> {
+                        isLocked = true
+                        sessionManager.clearPuzzle()
+                        targetCell.setBackgroundColor(Color.parseColor("#80FF0000"))
+                        currentStreak = 0
+                        targetElo = 1000
+                        streakText.text = "Streak: $currentStreak"
+
+                        historyDb.insertMatch(
+                            gameType = "PUZZLE",
+                            result = "LOSS",
+                            difficulty = currentPuzzleRating,
+                            playerColor = if (isFlipped) "black" else "white",
+                            durationMs = System.currentTimeMillis() - puzzleStartTime
+                        )
+
+                        boardGrid.postDelayed({ loadNewPuzzle() }, 600)
+                    }
+
+                    "CORRECT" -> {
+                        isLocked = true
+                        clearHighlights()
+                        syncBoardFromFen(parts[1])
+                        soundManager?.playMove()
+
+                        boardGrid.postDelayed({
+                            syncBoardFromFen(parts[2])
+                            soundManager?.playMove()
+                            isLocked = false
+                        }, 400)
+                    }
+
+                    "SOLVED" -> {
+                        isLocked = true
+                        sessionManager.clearPuzzle()
+                        clearHighlights()
+                        syncBoardFromFen(parts[1])
+                        soundManager?.playMove()
+
+                        currentStreak++
+                        targetElo = (targetElo + eloStep).coerceAtMost(2800)
+                        streakText.text = "Streak: $currentStreak"
+
+                        historyDb.insertMatch(
+                            gameType = "PUZZLE",
+                            result = "WIN",
+                            difficulty = currentPuzzleRating,
+                            playerColor = if (isFlipped) "black" else "white",
+                            durationMs = System.currentTimeMillis() - puzzleStartTime
+                        )
 
                         boardGrid.postDelayed({ loadNewPuzzle() }, 1000)
                     }
@@ -265,69 +330,33 @@ class PuzzleActivity : AppCompatActivity() {
 
                 cell.setOnClickListener {
                     if (isLocked) return@setOnClickListener
+                    if (promotionBar.isVisible) return@setOnClickListener
 
                     val clickedSquareName = gridIndexToSquareName(gridIndex, isFlipped)
 
                     // CASE 1: EXECUTE A MOVE
+// CASE 1: EXECUTE A MOVE
                     if (selectedIndex != -1 && currentLegalMoves.contains(clickedSquareName)) {
-                        val moveUci = selectedSquareName + clickedSquareName
-                        val result = chessLogic.callAttr("check_puzzle_move", moveUci).toString()
-                        val parts = result.split("|")
+                        val fromSq = selectedSquareName
+                        val toSq = clickedSquareName
+                        clearHighlights()
 
-                        when (parts[0]) {
-                            "WRONG" -> {
-                                isLocked = true
-                                sessionManager.clearPuzzle()
-                                cell.setBackgroundColor(Color.parseColor("#80FF0000"))
-                                currentStreak = 0
-                                targetElo = 1000
-                                streakText.text = "Streak: $currentStreak"
+                        val needsPromo = chessLogic
+                            .callAttr("is_promotion_move", fromSq, toSq)
+                            .toBoolean()
 
-                                historyDb.insertMatch(
-                                    gameType = "PUZZLE",
-                                    result = "LOSS",
-                                    difficulty = currentPuzzleRating,
-                                    playerColor = if (isFlipped) "black" else "white",
-                                    durationMs = System.currentTimeMillis() - puzzleStartTime
-                                )
-
-                                boardGrid.postDelayed({ loadNewPuzzle() }, 600)
-                            }
-
-                            "CORRECT" -> {
-                                isLocked = true
-                                clearHighlights()
-                                syncBoardFromFen(parts[1])
-                                soundManager?.playMove()
-
-                                boardGrid.postDelayed({
-                                    syncBoardFromFen(parts[2])
-                                    soundManager?.playMove()
-                                    isLocked = false
-                                }, 400)
-                            }
-
-                            "SOLVED" -> {
-                                isLocked = true
-                                sessionManager.clearPuzzle()
-                                clearHighlights()
-                                syncBoardFromFen(parts[1])
-                                soundManager?.playMove()
-
-                                currentStreak++
-                                targetElo = (targetElo + eloStep).coerceAtMost(2800)
-                                streakText.text = "Streak: $currentStreak"
-
-                                historyDb.insertMatch(
-                                    gameType = "PUZZLE",
-                                    result = "WIN",
-                                    difficulty = currentPuzzleRating,
-                                    playerColor = if (isFlipped) "black" else "white",
-                                    durationMs = System.currentTimeMillis() - puzzleStartTime
-                                )
-
-                                boardGrid.postDelayed({ loadNewPuzzle() }, 1000)
-                            }
+                        if (needsPromo) {
+                            promotionBar.show(
+                                isWhite = !isFlipped,
+                                onPieceSelected = { promoChar ->
+                                    submitPuzzleMove(fromSq + toSq + promoChar, cell)
+                                },
+                                onCancel = {
+                                    clearHighlights()
+                                }
+                            )
+                        } else {
+                            submitPuzzleMove(fromSq + toSq, cell)
                         }
                     }
                     // CASE 2: SELECT A PIECE
@@ -356,6 +385,7 @@ class PuzzleActivity : AppCompatActivity() {
             }
 
             fun restoreSavedPuzzle(saved: SavedPuzzle) {
+                promotionBar.hide()
                 isLocked = false
                 clearHighlights()
 

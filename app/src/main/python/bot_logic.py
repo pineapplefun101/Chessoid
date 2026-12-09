@@ -6,6 +6,10 @@ import chess.engine
 # Isolated board specifically for full matches
 board = chess.Board()
 engine = None
+board = chess.Board()
+engine = None
+current_rank = 10
+player_color = chess.WHITE
 
 def init_engine(engine_path, skill_level):
     global engine, current_rank
@@ -41,24 +45,56 @@ def configure_bot(engine, skill_level: int):
         "Skill Level": clamped_level
     })
 
-def get_legal_moves(square_name):
-    square_index = chess.parse_square(square_name)
-    legal_destinations = []
-    for move in board.legal_moves:
-        if move.from_square == square_index:
-            legal_destinations.append(chess.square_name(move.to_square))
-    return legal_destinations
+def set_player_color(color_str):
+    global player_color
+    player_color = chess.WHITE if color_str == "white" else chess.BLACK
 
+
+def get_legal_moves(square_name):
+    if board.turn != player_color:
+        return []
+    try:
+        square_index = chess.parse_square(square_name)
+    except ValueError:
+        return []
+    return list(dict.fromkeys(
+        chess.square_name(move.to_square)
+        for move in board.legal_moves
+        if move.from_square == square_index
+    ))
+
+
+def is_promotion_move(from_sq, to_sq):
+    if board.turn != player_color:
+        return False
+    try:
+        f_idx = chess.parse_square(from_sq)
+        t_idx = chess.parse_square(to_sq)
+    except ValueError:
+        return False
+    return any(
+        m.from_square == f_idx and m.to_square == t_idx and m.promotion is not None
+        for m in board.legal_moves
+    )
 def make_move(move_uci):
-    move = chess.Move.from_uci(move_uci)
+    if board.turn != player_color:
+        return False
+    try:
+        move = chess.Move.from_uci(move_uci)
+    except ValueError:
+        return False
+
     if move in board.legal_moves:
         board.push(move)
         return True
     return False
 
+
 def get_bot_reply():
     if board.is_game_over():
         return "GAME_OVER"
+    if board.turn == player_color:
+        return "NOT_BOT_TURN"
 
     start_time = time.monotonic()
 

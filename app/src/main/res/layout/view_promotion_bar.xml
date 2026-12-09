@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/promotionBar"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="16dp"
+    android:layout_marginTop="12dp"
+    android:background="#1E1E1E"
+    android:gravity="center"
+    android:orientation="horizontal"
+    android:padding="8dp"
+    android:visibility="gone">
+
+    <ImageView
+        android:id="@+id/btnPromoQueen"
+        android:layout_width="0dp"
+        android:layout_height="52dp"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Promote to Queen"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/w_queen" />
+
+    <ImageView
+        android:id="@+id/btnPromoRook"
+        android:layout_width="0dp"
+        android:layout_height="52dp"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Promote to Rook"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/w_rook" />
+
+    <ImageView
+        android:id="@+id/btnPromoBishop"
+        android:layout_width="0dp"
+        android:layout_height="52dp"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Promote to Bishop"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/w_bishop" />
+
+    <ImageView
+        android:id="@+id/btnPromoKnight"
+        android:layout_width="0dp"
+        android:layout_height="52dp"
+        android:layout_weight="1"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:contentDescription="Promote to Knight"
+        android:padding="6dp"
+        android:scaleType="fitCenter"
+        android:src="@drawable/w_knight" />
+
+    <TextView
+        android:id="@+id/btnPromoCancel"
+        android:layout_width="40dp"
+        android:layout_height="52dp"
+        android:background="?attr/selectableItemBackgroundBorderless"
+        android:gravity="center"
+        android:text="X"
+        android:textColor="#AAAAAA"
+        android:textSize="18sp"
+        android:textStyle="bold" />
+</LinearLayout>

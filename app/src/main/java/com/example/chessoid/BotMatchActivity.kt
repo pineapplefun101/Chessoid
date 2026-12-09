@@ -55,6 +55,7 @@ class BotMatchActivity : AppCompatActivity() {
         val moveHistoryContainer = findViewById<LinearLayout>(R.id.moveHistoryContainer)
         val historyDb = HistoryDbHelper(this)
         val matchStartTime = System.currentTimeMillis()
+        val promotionBar = PromotionBarController(findViewById(R.id.promotionBar))
 
         // Rematch restarts this activity with the exact same Intent extras (color & rank)
         btnRematch.setOnClickListener {
@@ -105,6 +106,7 @@ class BotMatchActivity : AppCompatActivity() {
             botLogic.callAttr("reset_board")
         }
         botLogic.callAttr("init_engine", enginePath, skillLevel)
+        botLogic.callAttr("set_player_color", playerColor)
 
         boardGrid.post {
             val squareSize = boardGrid.width / 8
@@ -281,6 +283,7 @@ class BotMatchActivity : AppCompatActivity() {
 
             btnUndo.setOnClickListener {
                 if (isBotThinking || isGameOver) return@setOnClickListener
+                promotionBar.hide()
 
                 val newFen = botLogic.callAttr("undo_move", playerColor).toString()
                 if (newFen.isNotEmpty()) {
@@ -291,6 +294,7 @@ class BotMatchActivity : AppCompatActivity() {
 
             btnResign.setOnClickListener {
                 if (isGameOver) return@setOnClickListener
+                promotionBar.hide()
 
                 isGameOver = true
                 sessionManager.clearBotMatch()
@@ -326,6 +330,28 @@ class BotMatchActivity : AppCompatActivity() {
                     checkGameOver()
                     isBotThinking = false
                 }, 150)
+            }
+
+            fun clearHighlights() {
+                for (i in 0..63) {
+                    boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
+                }
+                selectedIndex = -1
+                selectedSquareName = ""
+                currentLegalMoves = emptyList()
+            }
+
+            fun executePlayerMove(moveUci: String) {
+                val moved = botLogic.callAttr("make_move", moveUci).toBoolean()
+                if (!moved) return
+
+                syncBoardFromFen(botLogic.callAttr("get_fen").toString())
+                soundManager?.playMove()
+                updateMoveHistory()
+
+                if (!checkGameOver()) {
+                    requestBotMove()
+                }
             }
 
             // Build the 64 squares with in-corner coordinates (rotated 180 degrees if player is Black)
@@ -392,28 +418,37 @@ class BotMatchActivity : AppCompatActivity() {
 
                 cell.setOnClickListener {
                     if (isBotThinking || isGameOver) return@setOnClickListener
+                    if (promotionBar.isVisible) return@setOnClickListener
 
                     val clickedSquareName = gridIndexToSquareName(gridIndex, isFlipped)
 
                     // CASE 1: EXECUTE A MOVE
                     if (selectedIndex != -1 && currentLegalMoves.contains(clickedSquareName)) {
-                        val moveUci = selectedSquareName + clickedSquareName
-                        botLogic.callAttr("make_move", moveUci)
+                        val fromSq = selectedSquareName
+                        val toSq = clickedSquareName
+                        clearHighlights()
 
-                        syncBoardFromFen(botLogic.callAttr("get_fen").toString())
-                        soundManager?.playMove()
-                        updateMoveHistory()
+                        val needsPromo = botLogic
+                            .callAttr("is_promotion_move", fromSq, toSq)
+                            .toBoolean()
 
-                        // Ask Stockfish for its reply
-                        if (!checkGameOver()) {
-                            requestBotMove()
+                        if (needsPromo) {
+                            promotionBar.show(
+                                isWhite = !isFlipped,
+                                onPieceSelected = { promoChar ->
+                                    executePlayerMove(fromSq + toSq + promoChar)
+                                },
+                                onCancel = {
+                                    clearHighlights()
+                                }
+                            )
+                        } else {
+                            executePlayerMove(fromSq + toSq)
                         }
                     }
                     // CASE 2: SELECT A PIECE
                     else {
-                        for (i in 0..63) {
-                            boardGrid.getChildAt(i).setBackgroundColor(Color.TRANSPARENT)
-                        }
+                        clearHighlights()
 
                         val pyLegalMoves = botLogic.callAttr("get_legal_moves", clickedSquareName).asList()
                         currentLegalMoves = pyLegalMoves.map { it.toString() }
@@ -427,9 +462,6 @@ class BotMatchActivity : AppCompatActivity() {
                             selectedIndex = gridIndex
                             selectedSquareName = clickedSquareName
                             cell.setBackgroundColor(Color.parseColor("#80FFFF00"))
-                        } else {
-                            selectedIndex = -1
-                            selectedSquareName = ""
                         }
                     }
                 }

@@ -6,28 +6,42 @@ import random
 board = chess.Board()
 
 def get_legal_moves(square_name):
-    """
-    Given a starting square (e.g., 'e2'), returns a list of legal destination squares.
-    """
-    square_index = chess.parse_square(square_name)
-    legal_moves = []
+    try:
+        square_index = chess.parse_square(square_name)
+    except ValueError:
+        return []
+    return list(dict.fromkeys(
+        chess.square_name(move.to_square)
+        for move in board.legal_moves
+        if move.from_square == square_index
+    ))
 
-    for move in board.legal_moves:
-        if move.from_square == square_index:
-            legal_moves.append(chess.square_name(move.to_square))
 
-    return legal_moves
+def is_promotion_move(from_sq, to_sq):
+    try:
+        f_idx = chess.parse_square(from_sq)
+        t_idx = chess.parse_square(to_sq)
+    except ValueError:
+        return False
+    return any(
+        m.from_square == f_idx and m.to_square == t_idx and m.promotion is not None
+        for m in board.legal_moves
+    )
 
-def get_fen():
-    """Returns the current board state as a FEN string to feed to Stockfish."""
-    return board.fen()
 
 def make_move(move_uci):
-    move = chess.Move.from_uci(move_uci)
+    try:
+        move = chess.Move.from_uci(move_uci)
+    except ValueError:
+        return False
     if move in board.legal_moves:
         board.push(move)
         return True
     return False
+
+def get_fen():
+    """Returns the current board state as a FEN string to feed to Stockfish."""
+    return board.fen()
 
 
 def get_test_puzzle(db_path):
@@ -142,10 +156,7 @@ def check_puzzle_move(move_uci):
 
     expected_move = current_solution[0]
 
-    # Match standard 4-char UCI moves and 5-char promotions (e.g., "e7e8" matches "e7e8q")
-    is_match = (move_uci == expected_move) or (
-            len(expected_move) == 5 and move_uci == expected_move[:4]
-    )
+    is_match = (move_uci == expected_move)
 
     if is_match:
         board.push(chess.Move.from_uci(expected_move))
